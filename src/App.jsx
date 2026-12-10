@@ -1713,7 +1713,23 @@ return;
     if (data.checkoutUrl) {
       window.location.href = data.checkoutUrl;
     } else {
-      alert("Checkout failed. Please try again.");
+      // Surface the reason when the server sends one. PayMongo's own
+      // message is far more useful than a generic failure line.
+      const reason =
+        data?.paymongoError?.errors?.[0]?.detail ||
+        data?.paymongoError?.errors?.[0]?.code ||
+        data?.error ||
+        "";
+
+      console.log("Checkout refused:", data);
+
+      localStorage.removeItem("legacySelectedPackage");
+
+      alert(
+        reason
+          ? `Checkout failed: ${reason}`
+          : "Checkout failed. Please try again."
+      );
     }
   } catch (error) {
     console.log(error);
