@@ -1717,6 +1717,13 @@ return;
     }
   } catch (error) {
     console.log(error);
+
+    // A failed checkout must not leave the chosen package behind.
+    // handlePaymentReturn() reads this key when the URL carries ?paid=true,
+    // so a stale value makes a failed payment look like a success and
+    // writes practice/private windows that were never paid for.
+    localStorage.removeItem("legacySelectedPackage");
+
     alert("Payment error. Please try again.");
   }
 }
