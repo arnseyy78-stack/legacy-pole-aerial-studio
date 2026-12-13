@@ -1713,33 +1713,10 @@ return;
     if (data.checkoutUrl) {
       window.location.href = data.checkoutUrl;
     } else {
-      // Surface the reason when the server sends one. PayMongo's own
-      // message is far more useful than a generic failure line.
-      const reason =
-        data?.paymongoError?.errors?.[0]?.detail ||
-        data?.paymongoError?.errors?.[0]?.code ||
-        data?.error ||
-        "";
-
-      console.log("Checkout refused:", data);
-
-      localStorage.removeItem("legacySelectedPackage");
-
-      alert(
-        reason
-          ? `Checkout failed: ${reason}`
-          : "Checkout failed. Please try again."
-      );
+      alert("Checkout failed. Please try again.");
     }
   } catch (error) {
     console.log(error);
-
-    // A failed checkout must not leave the chosen package behind.
-    // handlePaymentReturn() reads this key when the URL carries ?paid=true,
-    // so a stale value makes a failed payment look like a success and
-    // writes practice/private windows that were never paid for.
-    localStorage.removeItem("legacySelectedPackage");
-
     alert("Payment error. Please try again.");
   }
 }
@@ -4765,7 +4742,7 @@ setPage("bookingConfirmed");
           <p>✔ Wear short shorts. Do not apply body lotion before class.</p>
         )}
         <p>✔ Bring water and towel.</p>
-        <p>✔ Also bring phone holder, so you can film your progress.</p>
+        <p>✔ Also bring hold holder, so you can film your progress.</p>
         <p>✔ Advise your instructor of any injuries or pregnancy.</p>
 
         <br />
