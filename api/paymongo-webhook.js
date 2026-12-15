@@ -40,7 +40,7 @@ if (
     // skip the credit gate; credits 0 is correct for it.
     const PACKAGES = {
       "Single Pass":          { credits: 1, days: 7,  type: "credits" },
-      "1 Week Unlimited":     { credits: 0, days: 7,  type: "unlimited" },
+      "1 Week Unlimited":     { credits: 0, days: 6,  type: "unlimited" },
       "Class Card":           { credits: 5, days: 30, type: "credits" },
       "Self Studio Practice": { credits: 1, days: 7,  type: "credits" },
       "Private Class":        { credits: 1, days: 7,  type: "credits" }
