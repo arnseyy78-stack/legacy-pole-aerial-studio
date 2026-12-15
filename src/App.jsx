@@ -4996,8 +4996,8 @@ setPage("bookingConfirmed");
             amount: 260000,
             credits: 7,
             unlimited: true,
-            expiry: "7 Days",
-            expiryDays: 7,
+            expiry: "6 Days",
+            expiryDays: 6,
             popular: true
           },
           {
