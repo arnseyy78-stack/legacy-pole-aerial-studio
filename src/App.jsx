@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 export default function App() {
 const [page, setPage] = useState("home");
@@ -96,40 +96,8 @@ async function handlePaymentReturn() {
     localStorage.getItem("legacySelectedPackage") || "{}"
   );
 
-  // Wait for the PayMongo webhook to write the package. Before, this waited
-  // a flat 2.5s and then read once — if the webhook was slower, the student
-  // landed on a dashboard with no package and could not book the class they
-  // had just paid for. Poll instead, and carry package_type through.
-  let freshStudent = null;
-
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const { data, error } = await supabase
-      .from("students")
-      .select("credits, package_expiry, package_type")
-      .eq("email", studentData.email)
-      .single();
-
-    if (error) {
-      console.log("Could not refresh student credits:", error);
-    } else if (data?.package_expiry) {
-      freshStudent = data;
-      break;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-  }
-
-  if (freshStudent) {
-    await syncPackageOnRead(studentData.email, freshStudent);
-  } else {
-    console.log(
-      "Package still not present after waiting — the webhook may be delayed."
-    );
-  }
-
-  // Record the purchase day for the scheduling calendars. This used to
-  // happen only in the test bypass, so a real PayMongo buyer arrived at a
-  // fully greyed-out calendar with no window recorded.
+  // Record the purchase day for the scheduling calendars, so a real
+  // PayMongo buyer doesn't land on a greyed-out calendar with no window.
   if (savedPkg.name === "Self Studio Practice") {
     localStorage.setItem(
       `legacyPracticeStart_${studentData.email}`,
@@ -144,25 +112,95 @@ async function handlePaymentReturn() {
 
   localStorage.removeItem("legacySelectedPackage");
 
-  window.history.replaceState(
-    {},
-    document.title,
-    window.location.pathname
-  );
+  const goesToCalendar =
+    savedPkg.name === "Self Studio Practice" ||
+    savedPkg.name === "Private Class";
 
-  // Route a paid buyer to the calendar their pass is for. Previously this
-  // always went to the class schedule, so practice buyers never reached
-  // the practice calendar.
+  // Route at once. Sitting on a blank page until the webhook lands is what
+  // made the return feel slow.
+  if (goesToCalendar) {
+    setPaymentPending(true);
+    setPaymentUnconfirmed(false);
+  }
+
+  window.history.replaceState({}, document.title, window.location.pathname);
+
   if (savedPkg.name === "Self Studio Practice") {
-    alert("1 hr added for Studio Self Practice. Please choose date and time.");
     setPage("practice");
   } else if (savedPkg.name === "Private Class") {
-    alert("Private Class confirmed. Please select date and time.");
     setPage("privateClass");
   } else {
-    alert("Payment received. Your dashboard has been refreshed.");
     setPage("chooseClass");
   }
+
+  // Fetch the package once, and return true when it is there.
+  const readPackage = async () => {
+    const { data, error } = await supabase
+      .from("students")
+      .select("credits, package_expiry, package_type")
+      .eq("email", studentData.email)
+      .single();
+
+    if (error) {
+      console.log("Could not refresh student credits:", error);
+      return false;
+    }
+
+    if (!data?.package_expiry) return false;
+
+    await syncPackageOnRead(studentData.email, data);
+    return true;
+  };
+
+  // Patient background poll: keep checking with a gentle backoff instead of
+  // giving up at a fixed twelve seconds. A slow webhook still gets picked up.
+  const waitForPackage = async () => {
+    const delays = [1000, 2000, 3000, 5000, 5000, 5000, 5000, 5000, 5000];
+
+    if (await readPackage()) return true;
+
+    for (const delay of delays) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (await readPackage()) return true;
+    }
+
+    return false;
+  };
+
+  // Exposed so the retry link on the calendar can call it again.
+  retryPackageRef.current = async () => {
+    setPaymentUnconfirmed(false);
+    setPaymentPending(true);
+
+    const found = await readPackage();
+
+    setPaymentPending(false);
+    if (!found) setPaymentUnconfirmed(true);
+  };
+
+  (async () => {
+    const found = await waitForPackage();
+
+    setPaymentPending(false);
+
+    if (!found) {
+      console.log(
+        "Package still not present after waiting — the webhook may be delayed."
+      );
+      if (goesToCalendar) setPaymentUnconfirmed(true);
+      return;
+    }
+
+    if (!goesToCalendar) {
+      alert("Payment received. Your dashboard has been refreshed.");
+    } else {
+      alert(
+        savedPkg.name === "Self Studio Practice"
+          ? "1 hr added for Studio Self Practice. Please choose date and time."
+          : "Private Class confirmed. Please select date and time."
+      );
+    }
+  })();
 }
 
 handlePaymentReturn();
@@ -265,6 +303,16 @@ const [adminWaitlist, setAdminWaitlist] = useState([]);
 const [totalStudents, setTotalStudents] = useState(0);
 const [packageExpiry, setPackageExpiry] = useState(null);
 const [packageType, setPackageType] = useState(null);
+// True between returning from PayMongo and the webhook landing the pass.
+// While it is set, the scheduling pages hold their slot buttons so a fast
+// tapper cannot hit the eligibility guard before the package exists.
+const [paymentPending, setPaymentPending] = useState(false);
+// Set when the wait runs out with no package — offers a manual retry
+// instead of leaving the student on a dead calendar.
+const [paymentUnconfirmed, setPaymentUnconfirmed] = useState(false);
+// Holds the latest "check again" routine, so the retry link on a calendar
+// page can re-run the package read without re-rendering the whole return.
+const retryPackageRef = useRef(null);
 const [lastBookedClass, setLastBookedClass] = useState("");
 const [credits, setCredits] = useState(0);
 // ── Studio Practice ────────────────────────────────────────────────────
@@ -4290,6 +4338,36 @@ setPage("bookingConfirmed");
         );
       })()}
 
+      {paymentPending && (
+        <p style={{ color: "#a8556a", fontWeight: "600", marginTop: "20px", textAlign: "center" }}>
+          Confirming your payment… this takes a few seconds.
+        </p>
+      )}
+
+      {paymentUnconfirmed && (
+        <p style={{ marginTop: "20px", textAlign: "center" }}>
+          <span style={{ color: "#000000" }}>
+            Still confirming your payment.{" "}
+          </span>
+          <button
+            onClick={() => retryPackageRef.current && retryPackageRef.current()}
+            style={{
+              background: "none",
+              border: "none",
+              color: "#8c3d52",
+              fontWeight: "700",
+              textDecoration: "underline",
+              cursor: "pointer",
+              fontFamily: "Georgia, serif",
+              fontSize: "16px",
+              padding: 0
+            }}
+          >
+            Check again
+          </button>
+        </p>
+      )}
+
       {practiceDate && (
         <>
           <h3 style={{ color: "#000000", marginTop: "30px" }}>
@@ -4391,7 +4469,7 @@ setPage("bookingConfirmed");
 
           {practiceSlot && practiceApparatus && (
             <button
-              disabled={practiceLoading}
+              disabled={practiceLoading || paymentPending}
               onClick={() =>
                 bookPractice(
                   practiceDate,
@@ -4568,6 +4646,36 @@ setPage("bookingConfirmed");
         );
       })()}
 
+      {paymentPending && (
+        <p style={{ color: "#a8556a", fontWeight: "600", marginTop: "20px", textAlign: "center" }}>
+          Confirming your payment… this takes a few seconds.
+        </p>
+      )}
+
+      {paymentUnconfirmed && (
+        <p style={{ marginTop: "20px", textAlign: "center" }}>
+          <span style={{ color: "#000000" }}>
+            Still confirming your payment.{" "}
+          </span>
+          <button
+            onClick={() => retryPackageRef.current && retryPackageRef.current()}
+            style={{
+              background: "none",
+              border: "none",
+              color: "#8c3d52",
+              fontWeight: "700",
+              textDecoration: "underline",
+              cursor: "pointer",
+              fontFamily: "Georgia, serif",
+              fontSize: "16px",
+              padding: 0
+            }}
+          >
+            Check again
+          </button>
+        </p>
+      )}
+
       {privateDate && (
         <>
           <h3 style={{ color: "#000000", marginTop: "30px" }}>
@@ -4676,7 +4784,7 @@ setPage("bookingConfirmed");
 
           {privateSlot && privateApparatus && (
             <button
-              disabled={privateLoading}
+              disabled={privateLoading || paymentPending}
               onClick={() =>
                 bookPrivate(privateDate, privateSlot, privateApparatus)
               }
