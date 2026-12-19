@@ -5091,7 +5091,7 @@ setPage("bookingConfirmed");
             price: "₱870",
             description: "1 class credit",
             subText: "Pole or Aerial. Valid for 7 days.",
-            amount: 87000,
+            amount: 100,
             credits: 1,
             expiry: "7 Days",
             expiryDays: 7
